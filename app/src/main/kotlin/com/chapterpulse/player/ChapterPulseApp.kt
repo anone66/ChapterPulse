@@ -5,6 +5,7 @@ import com.chapterpulse.player.data.LyricRepository
 import com.chapterpulse.player.data.PreferencesRepository
 import com.chapterpulse.player.data.SafLibraryScanner
 import com.chapterpulse.player.playback.PlayerController
+import com.chapterpulse.player.update.AppUpdater
 
 class ChapterPulseApp : Application() {
 
@@ -20,11 +21,15 @@ class ChapterPulseApp : Application() {
     lateinit var playerController: PlayerController
         private set
 
+    lateinit var appUpdater: AppUpdater
+        private set
+
     override fun onCreate() {
         super.onCreate()
         preferencesRepository = PreferencesRepository(this)
         libraryScanner = SafLibraryScanner(this)
         lyricRepository = LyricRepository(this)
         playerController = PlayerController(this, preferencesRepository)
+        appUpdater = AppUpdater(this)
     }
 }

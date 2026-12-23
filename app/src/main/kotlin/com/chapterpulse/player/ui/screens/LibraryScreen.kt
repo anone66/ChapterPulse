@@ -42,7 +42,10 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +89,7 @@ fun LibraryScreen(
     onUpdateSearchQuery: (String) -> Unit,
     onCycleSortOrder: () -> Unit,
     onCycleThemeMode: () -> Unit,
+    onCheckUpdates: () -> Unit,
     onPlayTrack: (AudioTrack) -> Unit,
     onResumeLastPlayed: () -> Unit,
     modifier: Modifier = Modifier,
@@ -106,15 +110,31 @@ fun LibraryScreen(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = onCycleThemeMode) {
-                    Icon(
-                        imageVector = when (uiState.preferences.themeMode) {
-                            ThemeMode.SYSTEM -> Icons.Rounded.SettingsBrightness
-                            ThemeMode.LIGHT -> Icons.Rounded.LightMode
-                            ThemeMode.DARK -> Icons.Rounded.DarkMode
-                        },
-                        contentDescription = "切换主题：${uiState.preferences.themeMode.label}",
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCycleThemeMode) {
+                        Icon(
+                            imageVector = when (uiState.preferences.themeMode) {
+                                ThemeMode.SYSTEM -> Icons.Rounded.SettingsBrightness
+                                ThemeMode.LIGHT -> Icons.Rounded.LightMode
+                                ThemeMode.DARK -> Icons.Rounded.DarkMode
+                            },
+                            contentDescription = "切换主题：${uiState.preferences.themeMode.label}",
+                        )
+                    }
+                    IconButton(onClick = onCheckUpdates) {
+                        BadgedBox(
+                            badge = {
+                                if (uiState.update.availableRelease != null) {
+                                    Badge()
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Update,
+                                contentDescription = "检查更新",
+                            )
+                        }
+                    }
                 }
             },
             actions = {

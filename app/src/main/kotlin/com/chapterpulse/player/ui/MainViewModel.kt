@@ -14,6 +14,9 @@ import com.chapterpulse.core.model.LyricSource
 import com.chapterpulse.core.model.ParsedLyrics
 import com.chapterpulse.core.model.PlayMode
 import com.chapterpulse.core.model.SortOrder
+import com.chapterpulse.core.update.ReleaseInfo
+import com.chapterpulse.core.update.UpdateCheckResult
+import com.chapterpulse.player.BuildConfig
 import com.chapterpulse.player.ChapterPulseApp
 import com.chapterpulse.player.data.AudioTrack
 import com.chapterpulse.player.data.BookGroup
@@ -21,15 +24,36 @@ import com.chapterpulse.player.data.ThemeMode
 import com.chapterpulse.player.data.UserPreferences
 import com.chapterpulse.player.playback.AudioEffectBridge
 import com.chapterpulse.player.playback.PlaybackSnapshot
+import com.chapterpulse.player.update.AppUpdater
+import com.chapterpulse.player.update.InstallLaunchResult
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+
+data class UpdateUiState(
+    val currentVersion: String = BuildConfig.VERSION_NAME,
+    val releasesPageUrl: String = AppUpdater.RELEASES_PAGE_URL,
+    val isChecking: Boolean = false,
+    val availableRelease: ReleaseInfo? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val downloadedApkPath: String? = null,
+    val showUpdateSheet: Boolean = false,
+)
 
 data class MainUiState(
     val isScanning: Boolean = false,
@@ -43,6 +67,7 @@ data class MainUiState(
     val currentLyrics: ParsedLyrics = ParsedLyrics(emptyList(), LyricSource.NONE),
     val activeLyricIndex: Int = -1,
     val isPlayerExpanded: Boolean = false,
+    val update: UpdateUiState = UpdateUiState(),
 ) {
     val activeLyricText: String
         get() = currentLyrics.lines.getOrNull(activeLyricIndex)?.text.orEmpty()
@@ -62,19 +87,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = app.libraryScanner
     private val lyricRepo = app.lyricRepository
     private val playerController = app.playerController
+    private val appUpdater = app.appUpdater
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    val notices: SharedFlow<String> = playerController.notices
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val notices: SharedFlow<String> = _notices.asSharedFlow()
 
     private var lastLoadedFolders: Set<String> = emptySet()
     private var lastLoadedLyricTrackId: String? = null
+    private var hasAutoCheckedUpdates = false
+    private var downloadJob: Job? = null
 
     init {
         playerController.connect()
         observePreferences()
         observePlayback()
+        viewModelScope.launch {
+            playerController.notices.collectLatest { _notices.tryEmit(it) }
+        }
     }
 
     private fun observePreferences() {
@@ -95,6 +127,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (prefs.folderUris != lastLoadedFolders) {
                     lastLoadedFolders = prefs.folderUris
                     refreshLibrary(prefs.folderUris)
+                }
+
+                if (!hasAutoCheckedUpdates) {
+                    hasAutoCheckedUpdates = true
+                    val cooldownMs = 6L * 60L * 60L * 1000L
+                    val elapsed = System.currentTimeMillis() - prefs.lastUpdateCheckMs
+                    if (prefs.autoCheckUpdates && elapsed >= cooldownMs) {
+                        checkForUpdates(manual = false)
+                    }
                 }
             }
         }
@@ -392,6 +433,186 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ThemeMode.DARK -> ThemeMode.SYSTEM
         }
         viewModelScope.launch { prefsRepo.setThemeMode(next) }
+    }
+
+    fun openUpdateSheetAndCheck() {
+        _uiState.update { it.copy(update = it.update.copy(showUpdateSheet = true)) }
+        if (!_uiState.value.update.isChecking && !_uiState.value.update.isDownloading) {
+            checkForUpdates(manual = true)
+        }
+    }
+
+    fun dismissUpdateSheet() {
+        _uiState.update { it.copy(update = it.update.copy(showUpdateSheet = false)) }
+    }
+
+    fun toggleAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoCheckUpdates(enabled) }
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    update = it.update.copy(
+                        isChecking = true,
+                        errorMessage = null,
+                        statusMessage = null,
+                        showUpdateSheet = if (manual) true else it.update.showUpdateSheet,
+                    ),
+                )
+            }
+
+            val currentVersion = BuildConfig.VERSION_NAME
+            val result = appUpdater.checkForUpdate(currentVersion)
+            prefsRepo.setLastUpdateCheckMs(System.currentTimeMillis())
+
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val ignoredTag = _uiState.value.preferences.ignoredVersionTag
+                    val shouldPopup = manual || result.release.tagName != ignoredTag
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                isChecking = false,
+                                availableRelease = result.release,
+                                errorMessage = null,
+                                statusMessage = null,
+                                downloadedApkPath = null,
+                                showUpdateSheet = shouldPopup,
+                            ),
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                isChecking = false,
+                                availableRelease = null,
+                                errorMessage = null,
+                                statusMessage = "当前已是最新版本 (v${result.currentVersion})",
+                            ),
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                isChecking = false,
+                                errorMessage = if (manual) result.message else null,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun startDownloadUpdate() {
+        val release = _uiState.value.update.availableRelease ?: return
+        if (_uiState.value.update.isDownloading) return
+
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    update = it.update.copy(
+                        isDownloading = true,
+                        downloadProgress = 0f,
+                        downloadedBytes = 0L,
+                        totalBytes = release.apkSizeBytes,
+                        errorMessage = null,
+                    ),
+                )
+            }
+
+            val result = appUpdater.downloadApk(
+                release = release,
+                currentVersion = BuildConfig.VERSION_NAME,
+            ) { downloaded, total ->
+                val fraction = if (total > 0L) {
+                    (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                _uiState.update {
+                    it.copy(
+                        update = it.update.copy(
+                            downloadProgress = fraction,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                        ),
+                    )
+                }
+            }
+
+            result.fold(
+                onSuccess = { apkFile ->
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                isDownloading = false,
+                                downloadProgress = 1f,
+                                downloadedApkPath = apkFile.absolutePath,
+                                errorMessage = null,
+                            ),
+                        )
+                    }
+                    installDownloadedApk()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            update = it.update.copy(
+                                isDownloading = false,
+                                errorMessage = "下载失败：${err.localizedMessage ?: "网络异常"}，可点击「浏览器」下载",
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun cancelDownloadUpdate() {
+        downloadJob?.cancel()
+        downloadJob = null
+        _uiState.update {
+            it.copy(
+                update = it.update.copy(
+                    isDownloading = false,
+                    downloadProgress = 0f,
+                ),
+            )
+        }
+    }
+
+    fun installDownloadedApk() {
+        val path = _uiState.value.update.downloadedApkPath ?: return
+        when (appUpdater.installApk(File(path))) {
+            InstallLaunchResult.LAUNCHED -> {
+                _notices.tryEmit("已拉起系统安装界面")
+            }
+            InstallLaunchResult.NEEDS_PERMISSION -> {
+                _notices.tryEmit("请允许「聆章」安装未知应用，返回后再点击「立即安装」")
+            }
+            InstallLaunchResult.FAILED -> {
+                _notices.tryEmit("无法拉起安装器，请点击「浏览器」下载安装")
+            }
+        }
+    }
+
+    fun ignoreUpdateVersion(tagName: String) {
+        viewModelScope.launch {
+            prefsRepo.setIgnoredVersionTag(tagName)
+        }
+        _uiState.update { it.copy(update = it.update.copy(showUpdateSheet = false)) }
+    }
+
+    fun openUrlInBrowser(url: String) {
+        appUpdater.openUrlInBrowser(url)
     }
 
     private fun recomputeLibraryViews(state: MainUiState): MainUiState {

@@ -42,6 +42,9 @@ class PreferencesRepository(private val context: Context) {
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
         val LAST_BOOK_TITLE = stringPreferencesKey("last_book_title")
         val LAST_TRACK_TITLE = stringPreferencesKey("last_track_title")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val IGNORED_VERSION_TAG = stringPreferencesKey("ignored_version_tag")
     }
 
     private val defaultEffectConfig: AudioEffectConfig =
@@ -90,6 +93,9 @@ class PreferencesRepository(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
             lastProgress = lastProgress,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            ignoredVersionTag = prefs[Keys.IGNORED_VERSION_TAG].orEmpty(),
         )
     }
 
@@ -144,6 +150,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckMs(epochMs: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = epochMs }
+    }
+
+    suspend fun setIgnoredVersionTag(tagName: String) {
+        context.dataStore.edit { it[Keys.IGNORED_VERSION_TAG] = tagName }
     }
 
     suspend fun savePlaybackProgress(track: AudioTrack, positionMs: Long) {

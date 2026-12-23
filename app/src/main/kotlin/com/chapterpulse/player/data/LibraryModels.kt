@@ -63,4 +63,7 @@ data class UserPreferences(
     val lyricOffsetMs: Long = 0L,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val lastProgress: SavedPlaybackProgress? = null,
+    val autoCheckUpdates: Boolean = true,
+    val lastUpdateCheckMs: Long = 0L,
+    val ignoredVersionTag: String = "",
 )

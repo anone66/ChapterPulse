@@ -44,6 +44,7 @@ import com.chapterpulse.player.ui.components.QueueSheet
 import com.chapterpulse.player.ui.components.SleepTimerSheet
 import com.chapterpulse.player.ui.components.SoundEffectSheet
 import com.chapterpulse.player.ui.components.SpeedControlSheet
+import com.chapterpulse.player.ui.components.UpdateSheet
 import com.chapterpulse.player.ui.screens.LibraryScreen
 import com.chapterpulse.player.ui.screens.NowPlayingScreen
 import com.chapterpulse.player.ui.theme.ChapterPulseTheme
@@ -153,6 +154,7 @@ private fun ChapterPulseRoot(viewModel: MainViewModel) {
                 onUpdateSearchQuery = viewModel::updateSearchQuery,
                 onCycleSortOrder = viewModel::cycleSortOrder,
                 onCycleThemeMode = viewModel::cycleThemeMode,
+                onCheckUpdates = viewModel::openUpdateSheetAndCheck,
                 onPlayTrack = { track -> viewModel.playTrack(track, expandPlayer = false) },
                 onResumeLastPlayed = viewModel::resumeLastPlayed,
             )
@@ -258,6 +260,21 @@ private fun ChapterPulseRoot(viewModel: MainViewModel) {
             onAddFolder = { folderPickerLauncher.launch(null) },
             onRemoveFolder = viewModel::removeFolder,
             onDismiss = { showFolderSheet = false },
+        )
+    }
+
+    if (uiState.update.showUpdateSheet) {
+        UpdateSheet(
+            updateState = uiState.update,
+            autoCheckEnabled = uiState.preferences.autoCheckUpdates,
+            onToggleAutoCheck = viewModel::toggleAutoCheckUpdates,
+            onManualCheck = { viewModel.checkForUpdates(manual = true) },
+            onStartDownload = viewModel::startDownloadUpdate,
+            onCancelDownload = viewModel::cancelDownloadUpdate,
+            onInstallDownloaded = viewModel::installDownloadedApk,
+            onIgnoreVersion = viewModel::ignoreUpdateVersion,
+            onOpenInBrowser = viewModel::openUrlInBrowser,
+            onDismiss = viewModel::dismissUpdateSheet,
         )
     }
 }
