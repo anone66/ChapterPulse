@@ -191,12 +191,13 @@ fun SleepTimerSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         rowPresets.forEach { preset ->
+                            val durationMinutes = preset.durationMinutes
                             val isSelected = if (preset.isEndOfChapter) {
                                 sleepState.mode == SleepTimerMode.AFTER_CURRENT_CHAPTER
                             } else {
                                 sleepState.mode == SleepTimerMode.COUNTDOWN &&
-                                    preset.durationMinutes != null &&
-                                    sleepState.totalDurationMs == preset.durationMinutes * 60_000L
+                                    durationMinutes != null &&
+                                    sleepState.totalDurationMs == durationMinutes * 60_000L
                             }
 
                             Surface(
