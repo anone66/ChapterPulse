@@ -179,9 +179,7 @@ fun LibraryScreen(
                     .fillMaxSize()
                     .padding(24.dp),
             )
-            return
-        }
-
+        } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -312,6 +310,7 @@ fun LibraryScreen(
                     onClick = { onPlayTrack(track) },
                 )
             }
+        }
         }
     }
 }
