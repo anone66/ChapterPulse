@@ -17,6 +17,7 @@ import com.chapterpulse.player.MainActivity
 import com.chapterpulse.player.R
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +37,12 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val audioEffectManager = AudioEffectManager()
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, _ ->
+        // Guard background DSP coroutines so non-fatal audio effect issues never crash playback
+    }
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + serviceExceptionHandler,
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -63,22 +69,23 @@ class PlaybackService : MediaSessionService() {
                 override fun onAudioSessionIdChanged(audioSessionId: Int) {
                     if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
                         serviceScope.launch(Dispatchers.Default) {
-                            audioEffectManager.attachToSession(audioSessionId)
+                            runCatching { audioEffectManager.attachToSession(audioSessionId) }
                         }
                     }
                 }
             },
         )
 
-        if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId > 0) {
+        val initialSessionId = player.audioSessionId
+        if (initialSessionId != C.AUDIO_SESSION_ID_UNSET && initialSessionId > 0) {
             serviceScope.launch(Dispatchers.Default) {
-                audioEffectManager.attachToSession(player.audioSessionId)
+                runCatching { audioEffectManager.attachToSession(initialSessionId) }
             }
         }
 
         serviceScope.launch(Dispatchers.Default) {
             AudioEffectBridge.config.collectLatest { config ->
-                audioEffectManager.applyConfig(config)
+                runCatching { audioEffectManager.applyConfig(config) }
             }
         }
 
