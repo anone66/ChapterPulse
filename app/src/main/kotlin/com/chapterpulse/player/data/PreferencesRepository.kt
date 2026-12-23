@@ -48,7 +48,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     private val defaultEffectConfig: AudioEffectConfig =
-        SoundEffectPresets.toConfig(SoundEffectPresets.findById("vocal_clear")!!, enabled = true)
+        SoundEffectPresets.toConfig(SoundEffectPresets.findById("flat")!!, enabled = true)
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
         val presetId = prefs[Keys.EFFECT_PRESET_ID] ?: defaultEffectConfig.presetId

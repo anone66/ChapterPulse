@@ -1,6 +1,7 @@
 package com.chapterpulse.player
 
 import android.app.Application
+import com.chapterpulse.player.data.LibraryCacheRepository
 import com.chapterpulse.player.data.LyricRepository
 import com.chapterpulse.player.data.PreferencesRepository
 import com.chapterpulse.player.data.SafLibraryScanner
@@ -13,6 +14,9 @@ class ChapterPulseApp : Application() {
         private set
 
     lateinit var libraryScanner: SafLibraryScanner
+        private set
+
+    lateinit var libraryCacheRepository: LibraryCacheRepository
         private set
 
     lateinit var lyricRepository: LyricRepository
@@ -28,6 +32,7 @@ class ChapterPulseApp : Application() {
         super.onCreate()
         preferencesRepository = PreferencesRepository(this)
         libraryScanner = SafLibraryScanner(this)
+        libraryCacheRepository = LibraryCacheRepository(this)
         lyricRepository = LyricRepository(this)
         playerController = PlayerController(this, preferencesRepository)
         appUpdater = AppUpdater(this)

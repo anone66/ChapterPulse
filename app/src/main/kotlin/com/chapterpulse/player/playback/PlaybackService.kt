@@ -2,15 +2,21 @@ package com.chapterpulse.player.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.chapterpulse.player.MainActivity
+import com.chapterpulse.player.R
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,8 +27,9 @@ import kotlinx.coroutines.launch
 /**
  * 基于 AndroidX Media3 的原生后台播放服务：
  * - 自动托管前台通知栏、锁屏控件、蓝牙与耳机线控；
- * - 拔出耳机自动暂停（HandleAudioBecomingNoisy）；
- * - 实时绑定原生 AudioEffectManager 音效链。
+ * - 完整实现 MediaSession.Callback.onAddMediaItems，还原经 Binder IPC 传输的音频 URI；
+ * - 拔出/断开耳机自动暂停（HandleAudioBecomingNoisy）；
+ * - 惰性安全绑定原生 AudioEffectManager 音效链。
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -33,6 +40,12 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+
+        // Use a dedicated monochrome vector icon for notification compatibility across Android 8-15 OEMs
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(R.drawable.ic_notification_music)
+        }
+        setMediaNotificationProvider(notificationProvider)
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -49,17 +62,21 @@ class PlaybackService : MediaSessionService() {
             object : Player.Listener {
                 override fun onAudioSessionIdChanged(audioSessionId: Int) {
                     if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
-                        audioEffectManager.attachToSession(audioSessionId)
+                        serviceScope.launch(Dispatchers.Default) {
+                            audioEffectManager.attachToSession(audioSessionId)
+                        }
                     }
                 }
             },
         )
 
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId > 0) {
-            audioEffectManager.attachToSession(player.audioSessionId)
+            serviceScope.launch(Dispatchers.Default) {
+                audioEffectManager.attachToSession(player.audioSessionId)
+            }
         }
 
-        serviceScope.launch {
+        serviceScope.launch(Dispatchers.Default) {
             AudioEffectBridge.config.collectLatest { config ->
                 audioEffectManager.applyConfig(config)
             }
@@ -74,8 +91,31 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<MediaItem>,
+            ): ListenableFuture<MutableList<MediaItem>> {
+                val resolved = mediaItems.map { item ->
+                    val uri = item.localConfiguration?.uri
+                        ?: item.requestMetadata.mediaUri
+                        ?: item.mediaId
+                            .takeIf { it.startsWith("content://") || it.startsWith("file://") }
+                            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (uri != null) {
+                        item.buildUpon().setUri(uri).build()
+                    } else {
+                        item
+                    }
+                }.toMutableList()
+                return Futures.immediateFuture(resolved)
+            }
+        }
+
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityIntent)
+            .setCallback(sessionCallback)
             .build()
     }
 

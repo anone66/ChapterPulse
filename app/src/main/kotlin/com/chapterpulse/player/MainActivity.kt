@@ -247,6 +247,7 @@ private fun ChapterPulseRoot(viewModel: MainViewModel) {
         QueueSheet(
             queue = uiState.playback.queue,
             currentIndex = uiState.playback.currentIndex,
+            unplayableTrackIds = uiState.unplayableTrackIds,
             playMode = uiState.playback.playMode,
             onCyclePlayMode = viewModel::cyclePlayMode,
             onSelectIndex = viewModel::jumpToQueueIndex,

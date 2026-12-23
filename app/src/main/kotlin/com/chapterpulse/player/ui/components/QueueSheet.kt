@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +50,7 @@ import com.chapterpulse.player.ui.formatDuration
 fun QueueSheet(
     queue: List<AudioTrack>,
     currentIndex: Int,
+    unplayableTrackIds: Set<String>,
     playMode: PlayMode,
     onCyclePlayMode: () -> Unit,
     onSelectIndex: (Int) -> Unit,
@@ -134,17 +136,19 @@ fun QueueSheet(
             ) {
                 itemsIndexed(queue, key = { _, item -> item.id }) { index, track ->
                     val isCurrent = index == currentIndex
+                    val isUnplayable = track.id in unplayableTrackIds
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .alpha(if (isUnplayable) 0.5f else 1f)
                             .background(
-                                if (isCurrent) {
+                                if (isCurrent && !isUnplayable) {
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                                 } else {
                                     MaterialTheme.colorScheme.surface
                                 },
                             )
-                            .clickable {
+                            .clickable(enabled = !isUnplayable) {
                                 onSelectIndex(index)
                                 onDismiss()
                             }
@@ -204,7 +208,19 @@ fun QueueSheet(
                             }
                         }
 
-                        if (track.lyricBadge.isNotEmpty()) {
+                        if (isUnplayable) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Text(
+                                    text = "不可播放",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                )
+                            }
+                        } else if (track.lyricBadge.isNotEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,

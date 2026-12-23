@@ -68,6 +68,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -354,11 +355,13 @@ fun LibraryScreen(
                 key = { _, track -> track.id },
             ) { index, track ->
                 val isPlayingThis = uiState.playback.currentTrack?.id == track.id
+                val isUnplayable = track.id in uiState.unplayableTrackIds
                 ChapterListItem(
                     index = index + 1,
                     track = track,
                     isCurrent = isPlayingThis,
                     isActivelyPlaying = isPlayingThis && uiState.playback.isPlaying,
+                    isUnplayable = isUnplayable,
                     onClick = { onPlayTrack(track) },
                 )
             }
@@ -435,17 +438,20 @@ private fun ChapterListItem(
     track: AudioTrack,
     isCurrent: Boolean,
     isActivelyPlaying: Boolean,
+    isUnplayable: Boolean,
     onClick: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isUnplayable) 0.55f else 1f),
         shape = RoundedCornerShape(18.dp),
-        color = if (isCurrent) {
+        color = if (isCurrent && !isUnplayable) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLowest
         },
-        tonalElevation = if (isCurrent) 2.dp else 0.5.dp,
+        tonalElevation = if (isCurrent && !isUnplayable) 2.dp else 0.5.dp,
     ) {
         Row(
             modifier = Modifier
@@ -523,7 +529,20 @@ private fun ChapterListItem(
                 }
             }
 
-            if (track.lyricBadge.isNotEmpty()) {
+            if (isUnplayable) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        text = "不可播放",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            } else if (track.lyricBadge.isNotEmpty()) {
                 Spacer(modifier = Modifier.width(8.dp))
                 val badgeBg = when (track.lyricBadge) {
                     "LRC" -> MaterialTheme.colorScheme.tertiaryContainer

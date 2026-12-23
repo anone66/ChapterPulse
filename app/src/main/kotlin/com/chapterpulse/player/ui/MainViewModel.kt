@@ -26,6 +26,7 @@ import com.chapterpulse.player.playback.AudioEffectBridge
 import com.chapterpulse.player.playback.PlaybackSnapshot
 import com.chapterpulse.player.update.AppUpdater
 import com.chapterpulse.player.update.InstallLaunchResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class UpdateUiState(
@@ -67,6 +69,7 @@ data class MainUiState(
     val currentLyrics: ParsedLyrics = ParsedLyrics(emptyList(), LyricSource.NONE),
     val activeLyricIndex: Int = -1,
     val isPlayerExpanded: Boolean = false,
+    val unplayableTrackIds: Set<String> = emptySet(),
     val update: UpdateUiState = UpdateUiState(),
 ) {
     val activeLyricText: String
@@ -85,6 +88,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ChapterPulseApp
     private val prefsRepo = app.preferencesRepository
     private val scanner = app.libraryScanner
+    private val libraryCache = app.libraryCacheRepository
     private val lyricRepo = app.lyricRepository
     private val playerController = app.playerController
     private val appUpdater = app.appUpdater
@@ -95,7 +99,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val notices: SharedFlow<String> = _notices.asSharedFlow()
 
-    private var lastLoadedFolders: Set<String> = emptySet()
+    private var lastLoadedFolders: Set<String>? = null
     private var lastLoadedLyricTrackId: String? = null
     private var hasAutoCheckedUpdates = false
     private var downloadJob: Job? = null
@@ -107,10 +111,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             playerController.notices.collectLatest { _notices.tryEmit(it) }
         }
+        viewModelScope.launch {
+            playerController.failures.collectLatest { event ->
+                event.trackId?.let { failedId ->
+                    _uiState.update { state ->
+                        state.copy(unplayableTrackIds = state.unplayableTrackIds + failedId)
+                    }
+                }
+                _notices.tryEmit(event.message)
+            }
+        }
     }
 
     private fun observePreferences() {
         viewModelScope.launch {
+            // Load cached tracks first so cold startup never re-scans directories unnecessarily
+            val initialCache = libraryCache.load()
+            if (initialCache.hasScannedOnce && initialCache.tracks.isNotEmpty()) {
+                _uiState.update { state ->
+                    recomputeLibraryViews(state.copy(allTracks = initialCache.tracks))
+                }
+            }
+
             prefsRepo.preferencesFlow.collectLatest { prefs ->
                 AudioEffectBridge.update(prefs.audioEffectConfig)
                 playerController.syncPreferences(
@@ -124,9 +146,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     recomputeLibraryViews(nextState)
                 }
 
-                if (prefs.folderUris != lastLoadedFolders) {
+                val previousFolders = lastLoadedFolders
+                if (previousFolders == null) {
+                    // First emission on app launch: use cached library if already scanned once for these folders
                     lastLoadedFolders = prefs.folderUris
-                    refreshLibrary(prefs.folderUris)
+                    val cacheMatches = initialCache.hasScannedOnce &&
+                        initialCache.scannedFolders == prefs.folderUris
+                    if (prefs.folderUris.isNotEmpty() && !cacheMatches) {
+                        refreshLibrary(prefs.folderUris, showCompletionNotice = false)
+                    } else if (prefs.folderUris.isEmpty()) {
+                        _uiState.update { state ->
+                            recomputeLibraryViews(state.copy(allTracks = emptyList(), unplayableTrackIds = emptySet()))
+                        }
+                    }
+                } else if (prefs.folderUris != previousFolders) {
+                    // User explicitly added or removed a directory -> scan once & update cache
+                    lastLoadedFolders = prefs.folderUris
+                    if (prefs.folderUris.isEmpty()) {
+                        libraryCache.clear()
+                        _uiState.update { state ->
+                            recomputeLibraryViews(state.copy(allTracks = emptyList(), unplayableTrackIds = emptySet()))
+                        }
+                    } else {
+                        refreshLibrary(prefs.folderUris, showCompletionNotice = true)
+                    }
                 }
 
                 if (!hasAutoCheckedUpdates) {
@@ -219,14 +262,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshLibrary(folders: Set<String> = _uiState.value.preferences.folderUris) {
+    fun refreshLibrary(
+        folders: Set<String> = _uiState.value.preferences.folderUris,
+        showCompletionNotice: Boolean = true,
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isScanning = true) }
             lyricRepo.clearCache()
             val tracks = scanner.scanFolders(folders)
+            libraryCache.save(folders, tracks)
             _uiState.update { state ->
-                val next = state.copy(isScanning = false, allTracks = tracks)
+                val next = state.copy(
+                    isScanning = false,
+                    allTracks = tracks,
+                    unplayableTrackIds = emptySet(),
+                )
                 recomputeLibraryViews(next)
+            }
+            if (showCompletionNotice) {
+                _notices.tryEmit("扫描完成：共发现 ${tracks.size} 个章节")
             }
         }
     }
@@ -257,7 +311,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playTrack(track: AudioTrack, expandPlayer: Boolean = false) {
         val state = _uiState.value
-        // Build ordered queue scoped to the track's book (or displayed list if user is viewing a single book)
+        if (track.id in state.unplayableTrackIds) {
+            _notices.tryEmit("「${track.title}」当前不可播放，请点击刷新按钮重新扫描目录")
+            return
+        }
+
         val sameBookTracks = sortTracks(
             state.allTracks.filter { it.bookTitle == track.bookTitle },
             state.preferences.sortOrder,
@@ -266,6 +324,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val startIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
         viewModelScope.launch {
+            if (!isTrackReadable(track)) {
+                markTrackUnplayable(track)
+                return@launch
+            }
             val savedPos = prefsRepo.getSavedPositionForTrack(track.uriString, track.bookTitle)
             // Resume if saved position is meaningful (> 3s and not at the very end)
             val resumePos = if (savedPos in 3_000L until (track.durationMs - 4_000L).coerceAtLeast(3_001L)) {
@@ -290,19 +352,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val saved = state.preferences.lastProgress ?: return
         val target = state.allTracks.firstOrNull { it.uriString == saved.trackUri } ?: return
+        if (target.id in state.unplayableTrackIds) {
+            _notices.tryEmit("「${target.title}」当前不可播放，请点击刷新按钮重新扫描目录")
+            return
+        }
         val bookQueue = sortTracks(
             state.allTracks.filter { it.bookTitle == target.bookTitle },
             state.preferences.sortOrder,
         )
         val startIndex = bookQueue.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
-        playerController.playQueue(
-            tracks = bookQueue,
-            startIndex = startIndex,
-            startPositionMs = saved.positionMs,
-            playMode = state.preferences.playMode,
-            playbackSpeed = state.preferences.playbackSpeed,
-        )
-        _uiState.update { it.copy(isPlayerExpanded = true) }
+        viewModelScope.launch {
+            if (!isTrackReadable(target)) {
+                markTrackUnplayable(target)
+                return@launch
+            }
+            playerController.playQueue(
+                tracks = bookQueue,
+                startIndex = startIndex,
+                startPositionMs = saved.positionMs,
+                playMode = state.preferences.playMode,
+                playbackSpeed = state.preferences.playbackSpeed,
+            )
+            _uiState.update { it.copy(isPlayerExpanded = true) }
+        }
+    }
+
+    private suspend fun isTrackReadable(track: AudioTrack): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val uri = Uri.parse(track.uriString)
+            app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun markTrackUnplayable(track: AudioTrack) {
+        _uiState.update { state ->
+            state.copy(unplayableTrackIds = state.unplayableTrackIds + track.id)
+        }
+        _notices.tryEmit("「${track.title}」无法播放（文件不存在、已移动或权限失效），请点击刷新重新扫描")
     }
 
     fun setPlayerExpanded(expanded: Boolean) {
