@@ -12,8 +12,8 @@ android {
         applicationId = "com.chapterpulse.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.1"
+        versionCode = 5
+        versionName = "1.1.2"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -24,6 +24,15 @@ android {
     val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()
 
     signingConfigs {
+        getByName("debug") {
+            val fixedDebugKeystore = file("debug.keystore")
+            if (fixedDebugKeystore.exists()) {
+                storeFile = fixedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)
