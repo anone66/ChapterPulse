@@ -6,8 +6,8 @@ import com.chapterpulse.core.model.ParsedLyrics
 
 object LrcParser {
 
-    private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
-    private val META_TAG_REGEX = Regex("""^\[(ti|ar|al|by|offset):(.*)]$""", RegexOption.IGNORE_CASE)
+    private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]""")
+    private val META_TAG_REGEX = Regex("""^\[(ti|ar|al|by|offset):(.*)\]$""", RegexOption.IGNORE_CASE)
 
     fun parseBytes(bytes: ByteArray, source: LyricSource = LyricSource.EXTERNAL_LRC): ParsedLyrics {
         return parse(TextEncodingDecoder.decode(bytes), source)

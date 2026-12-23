@@ -9,7 +9,7 @@ object SrtParser {
     private val TIME_RANGE_REGEX = Regex(
         """(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})""",
     )
-    private val HTML_TAG_REGEX = Regex("""<[^>]+>|\{\\[^}]+}""")
+    private val HTML_TAG_REGEX = Regex("""<[^>]+>|\{\\[^}]+\}""")
 
     fun parseBytes(bytes: ByteArray): ParsedLyrics {
         return parse(TextEncodingDecoder.decode(bytes))

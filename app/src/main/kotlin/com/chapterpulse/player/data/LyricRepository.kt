@@ -26,8 +26,10 @@ class LyricRepository(private val context: Context) {
         // 1. External .lrc (user's primary workflow)
         track.lrcUriString?.let { uriStr ->
             readBytes(uriStr)?.let { bytes ->
-                val parsed = LrcParser.parseBytes(bytes, source = LyricSource.EXTERNAL_LRC)
-                if (!parsed.isEmpty) {
+                val parsed = runCatching {
+                    LrcParser.parseBytes(bytes, source = LyricSource.EXTERNAL_LRC)
+                }.getOrNull()
+                if (parsed != null && !parsed.isEmpty) {
                     cache.put(track.id, parsed)
                     return@withContext parsed
                 }
@@ -37,8 +39,10 @@ class LyricRepository(private val context: Context) {
         // 2. External .srt
         track.srtUriString?.let { uriStr ->
             readBytes(uriStr)?.let { bytes ->
-                val parsed = SrtParser.parseBytes(bytes)
-                if (!parsed.isEmpty) {
+                val parsed = runCatching {
+                    SrtParser.parseBytes(bytes)
+                }.getOrNull()
+                if (parsed != null && !parsed.isEmpty) {
                     cache.put(track.id, parsed)
                     return@withContext parsed
                 }
