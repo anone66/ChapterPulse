@@ -20,11 +20,18 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +41,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -49,6 +62,7 @@ import com.chapterpulse.player.ui.screens.LibraryScreen
 import com.chapterpulse.player.ui.screens.NowPlayingScreen
 import com.chapterpulse.player.ui.theme.ChapterPulseTheme
 import com.chapterpulse.player.ui.theme.isDarkThemeFor
+import com.chapterpulse.player.util.CrashReportManager
 import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
@@ -106,7 +120,10 @@ class MainActivity : ComponentActivity() {
 private fun ChapterPulseRoot(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
 
+    var lastCrashReport by remember { mutableStateOf(CrashReportManager.consumeLastCrash(context)) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
@@ -276,6 +293,41 @@ private fun ChapterPulseRoot(viewModel: MainViewModel) {
             onIgnoreVersion = viewModel::ignoreUpdateVersion,
             onOpenInBrowser = viewModel::openUrlInBrowser,
             onDismiss = viewModel::dismissUpdateSheet,
+        )
+    }
+
+    val crashText = lastCrashReport
+    if (crashText != null) {
+        AlertDialog(
+            onDismissRequest = { lastCrashReport = null },
+            title = { Text("检测到上次异常退出") },
+            text = {
+                Text(
+                    text = crashText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(crashText))
+                        lastCrashReport = null
+                    },
+                ) {
+                    Text("复制日志并关闭")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { lastCrashReport = null }) {
+                    Text("关闭")
+                }
+            },
         )
     }
 }

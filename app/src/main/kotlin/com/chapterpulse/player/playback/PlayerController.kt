@@ -284,12 +284,15 @@ class PlayerController(
             }
 
             runCatching {
-                mc.volume = 1.0f
-                mc.repeatMode = toExoRepeatMode(playMode)
-                mc.setPlaybackSpeed(playbackSpeed)
-                mc.setMediaItems(mediaItems, startIndex, startPositionMs.coerceAtLeast(0L))
-                mc.prepare()
-                mc.play()
+                // Prefer direct in-process ExoPlayer on main thread to avoid Binder 1MB
+                // TransactionTooLargeException when loading large multi-hundred chapter queues.
+                val targetPlayer: Player = PlaybackService.activePlayer ?: mc
+                targetPlayer.volume = 1.0f
+                targetPlayer.repeatMode = toExoRepeatMode(playMode)
+                targetPlayer.setPlaybackSpeed(playbackSpeed)
+                targetPlayer.setMediaItems(mediaItems, startIndex, startPositionMs.coerceAtLeast(0L))
+                targetPlayer.prepare()
+                targetPlayer.play()
             }.onFailure { err ->
                 val target = tracks[startIndex]
                 _snapshot.update { it.copy(isPlaying = false) }

@@ -7,6 +7,7 @@ import com.chapterpulse.player.data.PreferencesRepository
 import com.chapterpulse.player.data.SafLibraryScanner
 import com.chapterpulse.player.playback.PlayerController
 import com.chapterpulse.player.update.AppUpdater
+import com.chapterpulse.player.util.CrashReportManager
 
 class ChapterPulseApp : Application() {
 
@@ -30,6 +31,7 @@ class ChapterPulseApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReportManager.install(this)
         preferencesRepository = PreferencesRepository(this)
         libraryScanner = SafLibraryScanner(this)
         libraryCacheRepository = LibraryCacheRepository(this)

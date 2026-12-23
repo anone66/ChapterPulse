@@ -35,6 +35,12 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
+    companion object {
+        @Volatile
+        internal var activePlayer: ExoPlayer? = null
+            private set
+    }
+
     private var mediaSession: MediaSession? = null
     private val audioEffectManager = AudioEffectManager()
     private val serviceExceptionHandler = CoroutineExceptionHandler { _, _ ->
@@ -63,6 +69,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        activePlayer = player
 
         player.addListener(
             object : Player.Listener {
@@ -139,6 +146,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        activePlayer = null
         serviceScope.cancel()
         audioEffectManager.release()
         mediaSession?.run {
