@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized sound wave + open chapter icon in clean Google Material style -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,42c-2.2,0 -4,1.8 -4,4v16c0,2.2 1.8,4 4,4s4,-1.8 4,-4V46C38,43.8 36.2,42 34,42z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47,30c-2.2,0 -4,1.8 -4,4v40c0,2.2 1.8,4 4,4s4,-1.8 4,-4V34C51,31.8 49.2,30 47,30z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M61,36c-2.2,0 -4,1.8 -4,4v28c0,2.2 1.8,4 4,4s4,-1.8 4,-4V40C65,37.8 63.2,36 61,36z" />
+    <path
+        android:fillColor="#D2E3FC"
+        android:pathData="M74,45c-2.2,0 -4,1.8 -4,4v10c0,2.2 1.8,4 4,4s4,-1.8 4,-4V49C78,46.8 76.2,45 74,45z" />
+</vector>
