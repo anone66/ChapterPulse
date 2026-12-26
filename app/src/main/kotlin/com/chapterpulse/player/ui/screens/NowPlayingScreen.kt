@@ -1,11 +1,15 @@
 package com.chapterpulse.player.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -56,18 +61,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chapterpulse.core.lyrics.LyricAutoFollowState
 import com.chapterpulse.core.model.LyricLine
 import com.chapterpulse.core.model.PlayMode
 import com.chapterpulse.core.model.SleepTimerMode
@@ -75,6 +86,8 @@ import com.chapterpulse.player.data.AudioTrack
 import com.chapterpulse.player.ui.MainUiState
 import com.chapterpulse.player.ui.formatDuration
 import com.chapterpulse.player.ui.formatSpeed
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @Composable
 fun NowPlayingScreen(
@@ -268,6 +281,7 @@ fun NowPlayingScreen(
                     )
                 } else {
                     ImmersiveLyricsStage(
+                        trackId = track.id,
                         lines = uiState.currentLyrics.lines,
                         activeIndex = uiState.activeLyricIndex,
                         fontScale = uiState.preferences.lyricFontScale,
@@ -618,6 +632,7 @@ private fun StandardArtworkStage(
 
 @Composable
 private fun ImmersiveLyricsStage(
+    trackId: String,
     lines: List<LyricLine>,
     activeIndex: Int,
     fontScale: Float,
@@ -628,12 +643,49 @@ private fun ImmersiveLyricsStage(
     onResetOffset: () -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var followState by remember(trackId) { mutableStateOf(LyricAutoFollowState()) }
+    var autoScrollJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(activeIndex, lines.size) {
-        if (activeIndex in lines.indices) {
-            listState.animateScrollToItem(
-                index = (activeIndex - 2).coerceAtLeast(0),
-            )
+    fun handleManualScroll() {
+        val canScroll = listState.canScrollForward || listState.canScrollBackward
+        val next = followState.onManualScroll(canScroll)
+        if (next != followState) {
+            followState = next
+            autoScrollJob?.cancel()
+            autoScrollJob = null
+        }
+    }
+
+    val userScrollDetector = remember(listState, trackId) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    handleManualScroll()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(listState, trackId) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                handleManualScroll()
+            }
+        }
+    }
+
+    LaunchedEffect(trackId, lines, activeIndex, followState.recenterRequestId) {
+        val targetIndex = followState.resolveAutoScrollTarget(activeIndex, lines.size)
+        if (targetIndex == null) {
+            autoScrollJob?.cancel()
+            autoScrollJob = null
+            return@LaunchedEffect
+        }
+        autoScrollJob?.cancel()
+        autoScrollJob = coroutineScope.launch {
+            listState.animateScrollToItem(index = targetIndex)
         }
     }
 
@@ -732,34 +784,84 @@ private fun ImmersiveLyricsStage(
                 )
             }
         } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 72.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(userScrollDetector),
             ) {
-                itemsIndexed(lines, key = { idx, line -> "${idx}_${line.startMs}" }) { index, line ->
-                    val isActive = index == activeIndex
-                    Surface(
-                        onClick = { onSeekToLine(line.startMs) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isActive) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 72.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(lines, key = { idx, line -> "${idx}_${line.startMs}" }) { index, line ->
+                        val isActive = index == activeIndex
+                        Surface(
+                            onClick = {
+                                followState = followState.onLineSelected(
+                                    selectedIndex = index,
+                                    activeIndex = activeIndex,
+                                )
+                                onSeekToLine(line.startMs)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            LyricLineContent(
-                                line = line,
-                                isActive = isActive,
-                                fontScale = fontScale,
-                                centered = false,
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                LyricLineContent(
+                                    line = line,
+                                    isActive = isActive,
+                                    fontScale = fontScale,
+                                    centered = false,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = !followState.isAutoFollowEnabled,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = 12.dp, end = 4.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            followState = followState.onRecenterRequested()
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = "回到当前播放句",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "回到当前句",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         }
                     }
